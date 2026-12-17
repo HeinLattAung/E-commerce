@@ -19,6 +19,7 @@ interface CartStore {
   addItem: (item: CartItem) => void
   removeItem: (productId: string, variantSku: string) => void
   updateQuantity: (productId: string, variantSku: string, quantity: number) => void
+  updatePrices: (prices: Pick<CartItem, "productId" | "variantSku" | "price">[]) => void
   clearCart: () => void
   itemsPrice: () => number
   totalItems: () => number
@@ -60,6 +61,16 @@ export const useCartStore = create<CartStore>()(
               ? { ...i, quantity: Math.min(quantity, i.stock) }
               : i
           ),
+        })),
+
+      updatePrices: (prices) =>
+        set((state) => ({
+          items: state.items.map((i) => {
+            const current = prices.find(
+              (p) => p.productId === i.productId && p.variantSku === i.variantSku
+            )
+            return current ? { ...i, price: current.price } : i
+          }),
         })),
 
       clearCart: () => set({ items: [] }),

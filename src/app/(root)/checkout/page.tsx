@@ -21,6 +21,7 @@ export default function CheckoutPage() {
   const router = useRouter()
   const { items, itemsPrice, shippingPrice, taxPrice, totalPrice } = useCart()
   const clearCart = useCartStore((s) => s.clearCart)
+  const updatePrices = useCartStore((s) => s.updatePrices)
   const [isPending, startTransition] = useTransition()
 
   const [address, setAddress] = useState({
@@ -55,22 +56,14 @@ export default function CheckoutPage() {
         items: items.map((item) => ({
           productId: item.productId,
           variantSku: item.variantSku,
-          name: item.name,
-          slug: item.slug,
-          image: item.image,
-          size: item.size,
-          color: item.color,
-          price: item.price,
           quantity: item.quantity,
         })),
         shippingAddress: address,
-        itemsPrice,
-        shippingPrice,
-        taxPrice,
-        totalPrice,
+        expectedTotal: totalPrice,
       })
 
       if (!orderResult.success) {
+        if (orderResult.currentPrices) updatePrices(orderResult.currentPrices)
         toast.error(orderResult.error)
         return
       }

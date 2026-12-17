@@ -57,10 +57,26 @@ export const addressSchema = z.object({
   phone: z.string().min(7),
 })
 
+export const orderItemsSchema = z
+  .array(
+    z.object({
+      productId: z.string().regex(/^[a-f0-9]{24}$/i),
+      variantSku: z.string().min(1),
+      quantity: z.number().int().positive(),
+    })
+  )
+  .min(1)
+  // A repeated variant would pass the stock check once per line.
+  .refine(
+    (items) =>
+      new Set(items.map((i) => `${i.productId}:${i.variantSku}`)).size === items.length
+  )
+
 export type LoginInput = z.infer<typeof loginSchema>
 export type RegisterInput = z.infer<typeof registerSchema>
 export type ProductInput = z.infer<typeof productSchema>
 export type ProductVariantInput = z.infer<typeof productVariantSchema>
 export type ProductImageInput = z.infer<typeof productImageSchema>
 export type ReviewInput = z.infer<typeof reviewSchema>
+export type OrderItemInput = z.infer<typeof orderItemsSchema>[number]
 export type AddressInput = z.infer<typeof addressSchema>

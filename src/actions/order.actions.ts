@@ -3,6 +3,8 @@
 import { db } from "@/lib/db"
 import { auth } from "@/lib/auth"
 import { stripe } from "@/lib/stripe"
+import { calculateTotals } from "@/lib/pricing"
+import { orderItemsSchema, type OrderItemInput } from "@/lib/validators"
 
 function generateOrderNumber(): string {
   const timestamp = Date.now().toString(36).toUpperCase()
@@ -11,17 +13,7 @@ function generateOrderNumber(): string {
 }
 
 interface CreateOrderInput {
-  items: {
-    productId: string
-    variantSku: string
-    name: string
-    slug: string
-    image: string
-    size: string
-    color: string
-    price: number
-    quantity: number
-  }[]
+  items: OrderItemInput[]
   shippingAddress: {
     fullName: string
     street: string
@@ -31,14 +23,15 @@ interface CreateOrderInput {
     country: string
     phone: string
   }
-  itemsPrice: number
-  shippingPrice: number
-  taxPrice: number
-  totalPrice: number
+  /** The total the customer was shown. Only compared, never charged. */
+  expectedTotal: number
 }
 
 /**
  * Creates a PENDING order and RESERVES stock.
+ *
+ * The browser only chooses products, variants and quantities. Names, prices and
+ * totals come from the database, because anything the browser sends can be changed.
  *
  * Stock flow:
  * 1. createOrder       → reservedStock += quantity (holds inventory)
@@ -55,38 +48,72 @@ export async function createOrder(data: CreateOrderInput) {
     return { success: false, error: "Unauthorized" }
   }
 
-  // ── Validate stock availability ───────────────────────
+  const parsed = orderItemsSchema.safeParse(data.items)
+  if (!parsed.success) {
+    return { success: false, error: "Your cart is not valid. Please review it and try again." }
+  }
 
-  for (const item of data.items) {
+  // ── Look up products, check stock and build the order from our own data ──
+
+  const items = []
+
+  for (const { productId, variantSku, quantity } of parsed.data) {
     const product = await db.product.findUnique({
-      where: { id: item.productId },
-      select: { variants: true, name: true },
+      where: { id: productId },
+      select: { name: true, slug: true, images: true, variants: true, isActive: true },
     })
 
-    if (!product) {
-      return { success: false, error: `Product "${item.name}" no longer exists` }
+    if (!product?.isActive) {
+      return { success: false, error: "A product in your cart is no longer available" }
     }
 
-    const variant = product.variants.find((v) => v.sku === item.variantSku)
+    const variant = product.variants.find((v) => v.sku === variantSku)
     if (!variant) {
       return {
         success: false,
-        error: `Variant ${item.size}/${item.color} for "${item.name}" is no longer available`,
+        error: `The option you chose for "${product.name}" is no longer available`,
       }
     }
 
     const availableStock = variant.stock - variant.reservedStock
-    if (availableStock < item.quantity) {
+    if (availableStock < quantity) {
       return {
         success: false,
-        error: `Only ${availableStock} units of "${item.name}" (${item.size}/${item.color}) available`,
+        error: `Only ${availableStock} units of "${product.name}" (${variant.size}/${variant.color}) available`,
       }
+    }
+
+    items.push({
+      productId,
+      variantSku,
+      name: product.name,
+      slug: product.slug,
+      image: product.images[0]?.url || "/placeholder.svg",
+      size: variant.size,
+      color: variant.color,
+      price: variant.price,
+      quantity,
+    })
+  }
+
+  // Never charge a total the customer has not seen, e.g. if a price changed
+  // while the item was in their cart.
+  const totals = calculateTotals(items)
+  if (totals.totalPrice !== data.expectedTotal) {
+    return {
+      success: false,
+      error: "Some prices have changed. Please check the new total and try again.",
+      currentPrices: items.map(({ productId, variantSku, price }) => ({
+        productId,
+        variantSku,
+        price,
+      })),
     }
   }
 
   // ── Reserve stock (increment reservedStock) ───────────
 
-  for (const item of data.items) {
+  for (const item of items) {
     const product = await db.product.findUnique({
       where: { id: item.productId },
       select: { variants: true },
@@ -113,12 +140,9 @@ export async function createOrder(data: CreateOrderInput) {
     data: {
       orderNumber: generateOrderNumber(),
       userId: session.user.id,
-      items: data.items,
+      items,
       shippingAddress: data.shippingAddress,
-      itemsPrice: data.itemsPrice,
-      shippingPrice: data.shippingPrice,
-      taxPrice: data.taxPrice,
-      totalPrice: data.totalPrice,
+      ...totals,
     },
   })
 
